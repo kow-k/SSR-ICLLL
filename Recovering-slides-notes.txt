@@ -1,0 +1,12 @@
+Spectral clustering groups data points by connectivity
+graph Laplacian: L = D - W, where D denotes degree matrix, and W similarity/adjacency matrix
+
+Q1. How is W constructed for word embeddings?
+
+Q2. Sweeping over k?
+
+Q3. How are random partition andd swap null different, intuitively?
+
+Give examples of random partition and swap null
+
+ARI: adjusted Rand index

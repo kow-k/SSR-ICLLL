@@ -29,6 +29,9 @@ for the (monosemous) source.
 Caveat: a linear mixture assumes the superposition model, so this tests the
 separation mechanism, not whether real polysemous vectors are such mixtures.
 
+--cluster spectral|kmeans|agglo (comma-separated for several) swaps only the partition step,
+keeping the pool, k and the scoring; the default is SSR's spectral partition.
+
 Run from the repository root (needs sense_explorer/, io_utils.py, adaptive_k.py,
 NLTK wordnet for choosing monosemous nouns):
   python pseudo_word_test.py --embedding glove.6B.100d.txt --pairs 200 --topk 50,100 --csv pw_100d.csv --show 5
@@ -40,7 +43,7 @@ import sys
 import numpy as np
 
 from io_utils import Emb, _unit_rows
-from adaptive_k import load_raw, partition, choose_all
+from adaptive_k import load_raw, cluster, choose_all, CLUSTER_METHODS
 from mono_vs_poly_k import strict_mono
 from adaptive_k import ari
 
@@ -85,19 +88,19 @@ def pool_of(emb, p, K, exclude):
     return [emb.words[j] for j in idx]
 
 
-def evaluate(emb, w1, w2, alpha, K, rng):
+def evaluate(emb, w1, w2, alpha, K, rng, method="spectral"):
     u1, u2 = emb.M[emb.index[w1]], emb.M[emb.index[w2]]
     p = unit(alpha * u1 + (1 - alpha) * u2)
     pool = pool_of(emb, p, K, (w1, w2))
     V = np.array([emb.M[emb.index[x]] for x in pool])
     truth = (V @ u2 > V @ u1).astype(int)            # 0 = w1 (major for alpha>.5), 1 = w2
-    lab = partition(V, 2)
+    lab = cluster(V, 2, method)
     rnd = rng.integers(0, 2, len(pool))
     minor = 1 if alpha >= 0.5 else 0
     major_u, minor_u = (u1, u2) if minor == 1 else (u2, u1)
     cents = [unit(V[lab == i].mean(0)) for i in range(2) if np.any(lab == i)]
     closer_minor = [float(c @ minor_u) > float(c @ major_u) for c in cents]
-    return dict(word1=w1, word2=w2, alpha=alpha, K=K,
+    return dict(method=method, word1=w1, word2=w2, alpha=alpha, K=K,
                 ari=ari(lab, truth) if len(set(truth)) > 1 else np.nan,
                 ari_random=ari(rnd, truth) if len(set(truth)) > 1 else np.nan,
                 minor_share=float(np.mean(truth == minor)),
@@ -115,6 +118,8 @@ def main():
     ap.add_argument("--max-cos", type=float, default=0.15, help="sources must be at most this similar")
     ap.add_argument("--max-words", type=int, default=60000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--cluster", default="spectral",
+                    help="clustering method(s), comma-separated: " + ", ".join(CLUSTER_METHODS))
     ap.add_argument("--kstats", action="store_true", help="also run the stability k rule (slower)")
     ap.add_argument("--show", type=int, default=0)
     ap.add_argument("--csv", default=None)
@@ -135,14 +140,16 @@ def main():
           f"(cos <= {args.max_cos}, no shared top-50 neighbors)")
 
     rows = []
-    for K in [int(t) for t in args.topk.split(",")]:
-        print(f"\n[K={K}]")
+    methods = [m.strip() for m in args.cluster.split(",")]
+    for method, K in [(m, int(t)) for m in methods for t in args.topk.split(",")]:
+        np.random.seed(args.seed)
+        print(f"\n[{method}, K={K}]")
         print(f"  {'alpha':>5s} {'minor share':>11s} {'ARI':>6s} {'ARI random':>10s} "
               f"{'minor found':>11s} {'both found':>10s}" + ("   k>=2 for p   k>=2 for source" if args.kstats else ""))
         for a in ALPHAS:
             R, kp, ks = [], [], []
             for w1, w2 in pairs:
-                r, V, pool, lab = evaluate(emb, w1, w2, a, K, rng)
+                r, V, pool, lab = evaluate(emb, w1, w2, a, K, rng, method)
                 if args.kstats:
                     r["k_pseudo"] = choose_all(V, rng, 20, 8)["stability"]
                     Vs = np.array([emb.M[emb.index[x]] for x in emb.neighbors(w1, K)])
@@ -158,7 +165,7 @@ def main():
         if args.show:
             for w1, w2 in pairs[: args.show]:
                 for a in (0.5, 0.8):
-                    r, V, pool, lab = evaluate(emb, w1, w2, a, K, rng)
+                    r, V, pool, lab = evaluate(emb, w1, w2, a, K, rng, method)
                     grp = [", ".join([x for x, l in zip(pool, lab) if l == i][:8]) for i in range(2)]
                     print(f"    {w1}+{w2} alpha={a}: ARI={r['ari']:.2f}  [{grp[0]}]  |  [{grp[1]}]")
     if args.csv and rows:

@@ -76,6 +76,79 @@ def partition(V, k):
     return lab
 
 
+CLUSTER_METHODS = ("spectral", "kmeans", "agglo", "tsne-kmeans", "tsne-agglo", "umap-kmeans", "umap-agglo")
+
+
+def kmeans_best(X, k, n_init=10, max_iter=100):
+    """k-means++ (Euclidean) with n_init restarts; returns (labels, inertia) of the best run.
+    Uses numpy's global RNG, like the spectral path."""
+    n = len(X)
+    k = min(k, n)
+    best, best_in = None, np.inf
+    for _ in range(n_init):
+        C = np.empty((k, X.shape[1]))
+        C[0] = X[np.random.randint(n)]
+        d2 = ((X - C[0]) ** 2).sum(1)
+        for j in range(1, k):
+            pr = np.maximum(d2, 1e-12); pr = pr / pr.sum()
+            C[j] = X[np.random.choice(n, p=pr)]
+            d2 = np.minimum(d2, ((X - C[j]) ** 2).sum(1))
+        lab = None
+        for _ in range(max_iter):
+            D = ((X[:, None, :] - C[None, :, :]) ** 2).sum(2)
+            new = D.argmin(1)
+            if lab is not None and np.array_equal(new, lab):
+                break
+            lab = new
+            for j in range(k):
+                if np.any(lab == j):
+                    C[j] = X[lab == j].mean(0)
+        inertia = float(((X - C[lab]) ** 2).sum())
+        if inertia < best_in:
+            best, best_in = lab.copy(), inertia
+    return best, best_in
+
+
+def cluster(V, k, method="spectral"):
+    """Partition the neighbor pool V into k groups.
+    spectral  SSR's partition (normalized Laplacian of a Gaussian-kernel cosine graph, then k-means
+              on the row-normalized eigenvectors)
+    kmeans    k-means++ (best of 10) on the unit-normalized neighbor vectors themselves
+    agglo     average-linkage agglomerative clustering, cosine distance, cut at k clusters
+    tsne-*, umap-*   k-means or average-link on a 2-D t-SNE / UMAP map of the pool
+    Same pool and k in every case; only the partition differs."""
+    if k <= 1:
+        return np.zeros(len(V), dtype=int)
+    if method == "spectral":
+        return partition(V, k)
+    U = unit(V)
+    if method == "kmeans":
+        return kmeans_best(U, k)[0]
+    if method == "agglo":
+        from scipy.cluster.hierarchy import linkage, fcluster
+        lab = fcluster(linkage(U, method="average", metric="cosine"), k, criterion="maxclust") - 1
+        return np.asarray(lab, dtype=int)
+    if method.startswith(("tsne-", "umap-")):
+        emb2 = embed_2d(U, method.split("-")[0])
+        if method.endswith("kmeans"):
+            return kmeans_best(emb2, k)[0]
+        from scipy.cluster.hierarchy import linkage, fcluster
+        lab = fcluster(linkage(emb2, method="average"), k, criterion="maxclust") - 1
+        return np.asarray(lab, dtype=int)
+    raise ValueError(f"unknown clustering method: {method}")
+
+
+def embed_2d(U, how, seed=0):
+    """2-D t-SNE or UMAP of the (unit-normalized) pool, cosine metric; 50 points, so
+    perplexity / n_neighbors 15. Needs scikit-learn (t-SNE) or umap-learn (UMAP)."""
+    if how == "tsne":
+        from sklearn.manifold import TSNE
+        return TSNE(2, perplexity=15, metric="cosine", init="pca", random_state=seed).fit_transform(U)
+    import umap
+    return umap.UMAP(n_components=2, n_neighbors=15, min_dist=0.0, metric="cosine",
+                     random_state=seed).fit_transform(U)
+
+
 def control_pool(V, rng):
     """Permute every dimension independently across the pool: no group structure."""
     P = V.copy()
