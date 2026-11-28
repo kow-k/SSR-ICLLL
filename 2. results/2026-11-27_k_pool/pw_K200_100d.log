@@ -1,0 +1,12 @@
+loaded 60000 words x 100d from /sessions/rcw-01v5jfxsssdex4erqcd85x3e/h100.txt
+870 monosemous source candidates; 200 unrelated pairs (cos <= 0.15, no shared top-50 neighbors)
+
+[spectral, K=200]
+  alpha minor share    ARI ARI random minor found both found
+    0.5       0.517  0.491     -0.001        0.92       0.84
+    0.6       0.222  0.244     -0.000        0.44       0.43
+    0.7       0.068  0.044      0.000        0.04       0.04
+    0.8       0.018  0.010      0.000        0.00       0.00
+    0.9       0.005  0.004      0.000        0.00       0.00
+
+wrote /sessions/rcw-01v5jfxsssdex4erqcd85x3e/pw_K200_100d.csv

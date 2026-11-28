@@ -258,6 +258,7 @@ def main():
     ap.add_argument("--verbose", action="store_true", help="list unscorable gold senses")
     ap.add_argument("--cluster", choices=CLUSTER_METHODS, default="spectral",
                     help="partition of the neighbor pool (only this step changes)")
+    ap.add_argument("--force-k", type=int, default=0, help="diagnostic: partition every word into this many groups")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--show", default="")
     ap.add_argument("--csv", default=None)
@@ -357,6 +358,8 @@ def main():
     vecs, rvecs = {}, {}
     for w in W:
         k = nsense[w] if args.gold else len(info[w])
+        if args.force_k:
+            k = args.force_k           # diagnostic: the same k for every word (k sweep)
         nb = emb.neighbors(w, args.topk)
         V = np.array([emb.M[emb.index[x]] for x in nb])
         if S is not None and w in S and len(S[w]) >= 1:
