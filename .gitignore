@@ -23,3 +23,6 @@ dist/
 /*.log
 /embeddings/
 GloVe
+
+# local working files (old run outputs, personal scripts, notes)
+/_local/
