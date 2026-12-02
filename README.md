@@ -63,11 +63,34 @@ Scripts, by the part of the paper they reproduce:
 
 Helpers: `centroids_only.py` runs any driver with the repair step replaced by the centroids;
 `rerun_centroids.sh` reruns III-C, IV-B, IV-D and IV-E that way. `compare_clusterings.py` draws
-baseline-vs-SSR clusterings side by side. `stage2_eval.py` is the original Table II driver.
+baseline-vs-SSR clusterings side by side. `stage2_eval.py` is the original Table II driver. `extract_baseline_to_json.py` writes the
+one-vector-per-word control used in IV-D and IV-E.
 
 `framenet_anchors.py` is kept for the record only. It produced the FrameNet result of the
 reviewed version, which is withdrawn: it does not read FrameNet, and its scoring overlaps its
 anchors (paper, Appendix A).
+
+## Since the paper (analyses for the ICLLL talk, Nov 2026)
+
+These analyses are not in the proceedings. Their outputs are in `2. results/`, one folder per
+date.
+
+| Script | What it tests | Results |
+|---|---|---|
+| `synset_recovery.py` | Recovery of WordNet synsets against a hand-checked gold standard (`data/polysemous_494words_gold.tsv`: 249 words, 494 senses), by R-precision, with swap and random-partition nulls; `--cluster` swaps the partition method, `--senses` scores sense vectors from a JSON file | `2. results/sr_gold494_{100,200,300}d.csv` |
+| `adaptive_k.py --cluster`, `pseudo_word_test.py --cluster` | Spectral vs. k-means, average-link, and t-SNE/UMAP before clustering, on the same neighbor pool | `2. results/2026-11-25_clustering_k/` |
+| `k_signatures.py` | Choosing k by sweeping k = 1..6 (gap statistic, eigengap, eigengap vs. a null, silhouette), and whole "scree" curves as features; pools of 50, 100 and 200 neighbors | `2. results/2026-11-25_clustering_k/`, `2. results/2026-11-27_k_pool/` |
+| `sensegram_compare.py` | SSR vs. SenseGram (sg2016 and egvi, reimplemented on the same embedding) on pseudo-words and the gold standard | `2. results/2026-11-25_sensegram/` |
+| `pool_hybrid.py` | SenseGram's pool construction combined with SSR's partition (filter, fill by subtraction), and pool expansion from cluster centroids | `2. results/2026-11-28_pool_hybrid/` |
+
+Main findings: the clustering algorithm barely matters on real words; the sense count cannot
+be read off the neighborhood (the best k counts coherent groups, not senses); and with the
+partition held fixed, recovery follows the pool: filling it with words found by subtraction
+(w − a) rescues controlled minor senses, but not yet real ones.
+
+`data/polysemous_300words_gold.{csv,xlsx}` is the same list before the 33 senses with no
+WordNet match (status `none`) were dropped; `data/polysemous_494words_gold.csv` is a CSV export
+of the TSV.
 
 ## Installation
 
