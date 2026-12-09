@@ -376,6 +376,27 @@ def print_cluster_report(analysis: Dict):
             print()
 
 
+def domain_cluster_names(analysis: Dict, domains_csv: str, column: str = "domain_primary",
+                         min_share: float = 0.4) -> Dict[int, str]:
+    """Name each cluster by the majority domain of its members' source words (from the word list).
+    A cluster whose majority domain holds less than `min_share` of its members is named 'Mixed'.
+    Names are made unique by numbering repeats (e.g. 'Mixed 2')."""
+    import csv
+    from collections import Counter
+    dom = {}
+    with open(domains_csv, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            dom.setdefault(r["word"].strip().lower(), r[column].strip().lower())
+    names, seen = {}, Counter()
+    for cid, info in sorted(analysis.items(), key=lambda kv: -kv[1]['size']):
+        words = [m.split('[')[0].lower() for m in info['members']]
+        top, n = Counter(dom.get(w, '?') for w in words).most_common(1)[0]
+        name = top.title() if top != '?' and n / len(words) >= min_share else "Mixed"
+        seen[name] += 1
+        names[cid] = name if seen[name] == 1 else f"{name} {seen[name]}"
+    return names
+
+
 def suggest_cluster_names(analysis: Dict) -> Dict[int, str]:
     """Suggest cluster names from member word content."""
     domain_keywords = {
@@ -493,6 +514,9 @@ def main():
                         help="Omit the plot title (use when a figure caption supplies it).")
     parser.add_argument("--label-margin", type=float, default=0.30,
                         help="Radial space reserved beyond the leaf circle for labels.")
+    parser.add_argument("--domains", default=None,
+                        help="word list CSV (word, domain_primary): name clusters by their members' "
+                             "majority domain instead of keyword guessing (Fig. 2 as revised Dec 2026)")
     parser.add_argument("--legend-min-size", type=int, default=0,
                         help="Only show clusters with at least this many members in the legend.")
     
@@ -560,7 +584,8 @@ def main():
     analysis = analyze_clusters(labels, cluster_ids, vectors)
     print_cluster_report(analysis)
     
-    cluster_names = suggest_cluster_names(analysis)
+    cluster_names = (domain_cluster_names(analysis, args.domains) if args.domains
+                     else suggest_cluster_names(analysis))
     print("\nSuggested cluster names:")
     for cid, name in cluster_names.items():
         print(f"  Cluster {cid} -> {name}")

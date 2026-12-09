@@ -27,7 +27,17 @@ from sensegram_compare import top_idx, egvi, unrelated, recovered
 
 METHODS = ["ssr50", "ssr200", "ssr_filter", "ssr_fill", "ssr_fillflt", "egvi",
            "ssr_expand", "ssr_expand2", "ssr_size", "ssr_expand6", "ssr_expand_al",
-           "far1", "far2", "far1_al", "far2_al"]
+           "far1", "far2", "far1_al", "far2_al",
+           "ssr100", "thr_abs", "thr_rel", "knee", "knee_fill"]
+# Adaptive pools (Dec 2026): pool size follows the word's own similarity profile.
+#   thr_abs   neighbors with cosine >= TAU
+#   thr_rel   neighbors with cosine >= RHO * (cosine of the first neighbor)
+#   knee      the knee of the sorted similarity curve (max distance below the chord), top 300
+#   knee_fill the knee pool + the subtraction words from outside it (as ssr_fill)
+# TAU and RHO are calibrated once (calibrate()) so that the median pool is 50 on random words that are
+# neither test words nor monosemous pseudo-word sources. Pools are clipped to [MIN_POOL, MAX_POOL].
+CAL = {}
+MIN_POOL, MAX_POOL = 20, 300
 EXPAND_M = 10
 
 
@@ -51,8 +61,36 @@ def expand_pool(emb, ego, ex, k, m=EXPAND_M, rounds=1, method="spectral", far=No
     return idx
 
 
-def anti_pool(emb, ego, ex, topn=50):
-    nns = top_idx(emb.M @ ego, topn, ex)
+def adaptive_idx(emb, ego, ex, rule):
+    top = top_idx(emb.M @ ego, MAX_POOL, ex)
+    sims = emb.M[top] @ ego
+    if rule == "thr_abs":
+        n = int(np.sum(sims >= CAL["tau"]))
+    elif rule == "thr_rel":
+        n = int(np.sum(sims >= CAL["rho"] * sims[0]))
+    else:  # knee
+        y = (sims - sims[-1]) / max(sims[0] - sims[-1], 1e-9)
+        x = np.linspace(0, 1, len(y))
+        n = int(np.argmax((1 - x) - y)) + 1
+    return top[:min(max(n, MIN_POOL), MAX_POOL)]
+
+
+def calibrate(emb, exclude, n=500, seed=7):
+    """Set TAU and RHO so that the median pool is 50 on n random words not in `exclude`."""
+    rng = np.random.default_rng(seed)
+    cand = [i for i in range(1000, min(30000, len(emb.words)))
+            if emb.words[i].isalpha() and emb.words[i].islower() and i not in exclude]
+    first, fiftieth, rel = [], [], []
+    for i in rng.choice(cand, n, replace=False):
+        top = top_idx(emb.M @ emb.M[i], 51, [int(i)])
+        s = emb.M[top] @ emb.M[i]
+        fiftieth.append(s[49]); rel.append(s[49] / s[0])
+    CAL["tau"], CAL["rho"] = float(np.median(fiftieth)), float(np.median(rel))
+    print(f"calibrated on {n} words: tau={CAL['tau']:.3f} rho={CAL['rho']:.3f}", file=sys.stderr)
+
+
+def anti_pool(emb, ego, ex, topn=50, nns=None):
+    nns = top_idx(emb.M @ ego, topn, ex) if nns is None else np.asarray(nns)
     nn_set = set(nns.tolist())
     nodes, outside = set(), set()
     for a in nns:
@@ -67,6 +105,7 @@ def anti_pool(emb, ego, ex, topn=50):
 
 def partition_idx(emb, idx, k):
     idx = list(dict.fromkeys(int(i) for i in idx))
+    CAL["last_pool"] = len(idx)
     if len(idx) < max(k, 2) * 2:
         return []
     V = emb.M[idx]
@@ -91,6 +130,14 @@ def senses(emb, ego, names, k, method, seed=0):
         return partition_idx(emb, expand_pool(emb, ego, ex, 6, m=4), k)
     if method == "ssr_expand_al":   # expand from average-link groups (keeps small groups apart)
         return partition_idx(emb, expand_pool(emb, ego, ex, k, method="agglo"), k)
+    if method == "ssr100":
+        return partition_idx(emb, top_idx(emb.M @ ego, 100, ex), k)
+    if method in ("thr_abs", "thr_rel", "knee"):
+        return partition_idx(emb, adaptive_idx(emb, ego, ex, method), k)
+    if method == "knee_fill":
+        base = adaptive_idx(emb, ego, ex, "knee")
+        nns, _, outside = anti_pool(emb, ego, ex, nns=base)
+        return partition_idx(emb, list(nns) + outside, k)
     if method.startswith("far"):    # 6 groups; expand only from the outermost 1 or 2 centroids
         f = int(method[3]); meth = "agglo" if method.endswith("_al") else "spectral"
         return partition_idx(emb, expand_pool(emb, ego, ex, 6, m=10, method=meth, far=f), k)
@@ -125,7 +172,8 @@ def test_pseudo(args, emb, wn, rng):
             sv = senses(emb, p, names, 2, m, args.seed)
             got, d = recovered(sv, src, dec, emb)
             rows.append(dict(alpha=a, item="+".join(names), method=m, k_hat=len(sv),
-                             rec_minor=got[1], both=int(all(got)), decoy=d))
+                             rec_minor=got[1], both=int(all(got)), decoy=d, pool=CAL.get("last_pool", 0)))
+            CAL["last_pool"] = 0
     with open(args.csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     print("wrote", args.csv)
@@ -179,10 +227,24 @@ def main():
             print(f"  alpha={al}: " + " | ".join(
                 f"{m} {x[x.method == m].rec_minor.mean() - x[x.method == m].decoy.mean():+.2f}"
                 for m in METHODS if m in set(x.method)))
+        if "pool" in d:
+            print("  mean pool size: " + " | ".join(f"{m} {d[d.method == m].pool.mean():.0f}"
+                                                   for m in METHODS if m in set(d.method)))
         return 0
     words, R = load_raw(a.embedding, a.max_words)
     emb = Emb(words, _unit_rows(R))
     rng = np.random.default_rng(a.seed); np.random.seed(a.seed)
+    want = set(a.methods.split(",")) | {a.export_method}
+    if want & {"thr_abs", "thr_rel"}:
+        from nltk.corpus import wordnet as wn0
+        gold = set()
+        for path in (a.words,):
+            with open(path, encoding="utf-8") as f:
+                gold |= {r["word"].strip().lower() for r in csv.DictReader(f)}
+        ex = {emb.index[w] for w in gold if w in emb.index}
+        ex |= {i for i in range(1000, min(30000, len(emb.words)))
+               if (w := emb.words[i]).isalpha() and w.islower() and len(w) >= 3 and strict_mono(w, wn0)}
+        calibrate(emb, ex)
     if a.export_json:
         export_json(a, emb)
     else:

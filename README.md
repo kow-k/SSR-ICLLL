@@ -157,6 +157,10 @@ python sense_cluster_radial.py data/polysemous_300words-glove-wiki-100d.json \
     -o figures/fig2_crossword_dendrogram.png \
     --exclude-defaults --no-title --no-labels --legend-min-size 15 \
     --figsize 12 --branch-linewidth 1.4
+# journal version (Dec 2026): sense labels on the outer ring, clusters named by majority domain
+python sense_cluster_radial.py data/polysemous_300words-glove-wiki-100d.json \
+    -o figures/fig2_crossword_dendrogram_v2.png --exclude-defaults --no-title \
+    --legend-min-size 15 --figsize 12 --domains data/polysemous_300words.csv
 python coherence_check.py --embedding $E/glove.6B.100d.txt \
     --senses data/polysemous_300words-glove-wiki-100d.json --words data/polysemous_300words.csv
 ```
